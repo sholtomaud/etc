@@ -1,0 +1,56 @@
+- name: AI Review (inline)
+  uses: actions/github-script@v7
+  env:
+    LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+  with:
+    script: |
+      const { execSync } = require("child_process");
+      const fs = require("fs");
+
+      // 1. Generate diff
+      const diff = execSync("git diff origin/main...HEAD").toString();
+
+      // 2. Build prompt
+      const prompt = `
+      You are an expert code reviewer. Analyze this Git diff and produce:
+
+      - risky patterns
+      - refactoring suggestions
+      - missing tests
+      - untested branches
+      - mocks needed
+      - PR summary
+
+      Diff:
+      ${diff}
+      `;
+
+      // 3. Call LLM
+      const response = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer " + process.env.LLM_API_KEY
+        },
+        body: JSON.stringify({
+          model: "gpt-4o",
+          messages: [{ role: "user", content: prompt }],
+          temperature: 0.2
+        })
+      });
+
+      const json = await response.json();
+      const markdown = json.choices[0].message.content;
+
+      // 4. Save review.md (optional)
+      fs.writeFileSync("review.md", markdown);
+
+      // 5. Post comment using the built-in authenticated GitHub client
+      await github.rest.issues.createComment({
+        issue_number: context.issue.number,
+        owner: context.repo.owner,
+        repo: context.repo.repo,
+        body: markdown
+      });
+
+      console.log("AI review posted successfully.");
