@@ -1,0 +1,120 @@
+\documentclass[11pt, a4paper]{article}
+
+% Packages
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    urlcolor=cyan,
+    pdftitle={Viability Assessment Report: Adapting GSSK for ETC Kernel B},
+}
+
+\title{Viability Assessment Report: Adapting GSSK for ETC Kernel B}
+\author{EnerSys Research Group}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section{Executive Summary}
+This report assesses the viability of using the \textbf{General Systems Simulation Kernel (GSSK)} as the foundation for \textbf{Kernel B} (Emergy Valuation) of the \textbf{EnerSys Trading Compiler (ETC)}.
+
+Kernel B differs fundamentally from Kernel A; while Kernel A tracks high-frequency ``kinetic'' liquidity via ODEs, Kernel B tracks ``potential'' biophysical value via Leontief matrix algebra on a daily cadence. We conclude that while GSSK can be adapted for Kernel B via a ``Dynamic Steady-State'' approach, a \textbf{Rust-based rebase} is strongly recommended to leverage modern linear algebra libraries and ensure safety in the daily data-ingestion pipeline.
+
+\section{Kernel B Technical Requirements}
+According to the ETC Whitepaper, Kernel B must perform the following:
+\begin{itemize}
+    \item \textbf{Mathematical Model}: Solve the Leontief inverse equation: $E = (I - A)^{-1} Y$.
+    \item \textbf{Regularization}: Apply Tikhonov (Ridge) regularization $(I - A + \alpha I)^{-1}$ to handle near-singular matrices during economic crises.
+    \item \textbf{Cadence}: Daily batch processing of macroeconomic and supply-chain data.
+    \item \textbf{Data Domain}: Integration of Fiat M2 supply, Bitcoin hash-rate metrics (transformity), and biophysical energy flows (EIA/Refinitiv).
+\end{itemize}
+
+\section{GSSK Adaptation Strategies}
+
+\subsection{Strategy 1: Dynamic Steady-State (ODE-based)}
+In this approach, we use GSSK's existing ODE engine to find the steady state of the Leontief system.
+\begin{itemize}
+    \item \textbf{Method}: Model the economy as a dynamic system $\dot{E} = Y - (I - A)E$. As $t \to \infty$, $\dot{E} \to 0$, and $E \to (I - A)^{-1} Y$.
+    \item \textbf{Pros}:
+    \begin{itemize}
+        \item 100\% reuse of GSSK's C99/WASM core.
+        \item Maintains the ``Odum logic'' philosophy throughout both kernels.
+        \item Can track ``Emergy momentum'' if $A$ or $Y$ are updated more frequently than once per day.
+    \end{itemize}
+    \item \textbf{Cons}:
+    \begin{itemize}
+        \item Less computationally efficient than a direct matrix inversion for daily batches.
+        \item Numerical stability depends on the spectral radius of $A$.
+    \end{itemize}
+\end{itemize}
+
+\subsection{Strategy 2: Direct Matrix Algebra (Direct Solver)}
+In this approach, GSSK is extended with a dedicated linear algebra module.
+\begin{itemize}
+    \item \textbf{Method}: Implement LU decomposition or QR factorization to solve the linear system directly.
+    \item \textbf{Pros}:
+    \begin{itemize}
+        \item Exact solutions for the Leontief equation.
+        \item Significantly faster for the daily batch window.
+        \item Easy implementation of Tikhonov regularization.
+    \end{itemize}
+    \item \textbf{Cons}:
+    \begin{itemize}
+        \item Increases the GSSK codebase complexity.
+        \item Requires a C99 matrix library (or a custom implementation).
+    \end{itemize}
+\end{itemize}
+
+\section{Language Assessment: C99 vs. Rust}
+
+\begin{table}[h!]
+\centering
+\caption{Language Comparison: C99 vs. Rust}
+\label{tab:lang_comparison}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Feature} & \textbf{C99 (GSSK Native)} & \textbf{Rust (Proposed Rebase)} \\ \midrule
+\textbf{Math Libraries} & Sparse (Custom/LAPACK) & Rich (\texttt{nalgebra}, \texttt{ndarray}) \\
+\textbf{Data Ingestion} & Complex (Manual JSON/FFI) & Native (\texttt{serde}, \texttt{reqwest}) \\
+\textbf{Memory Safety} & Manual (High Risk) & Ownership Model (Low Risk) \\
+\textbf{Production Fit} & High-Frequency Execution & ``Rust Execution Core'' Alignment \\
+\textbf{WASM Support} & Excellent (Tiny binaries) & Excellent (Robust ecosystem) \\ \bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Assessment}: For Kernel B, the productivity gains and safety provided by Rust outweigh the ultra-low-level control of C99. Kernel B's daily cadence does not require nanosecond latency, but it \textit{does} require robust handling of diverse, potentially malformed macroeconomic data feeds.
+
+\section{Proposed Design: The ``Emergy-Matrix'' Runtime}
+
+We propose rebasing the Kernel B implementation into a Rust-based component that interacts with the broader ETC system:
+
+\begin{enumerate}
+    \item \textbf{Shared Topology Schema}: Both kernels should use the same JSON-based Odum topology format defined in GSSK.
+    \item \textbf{Rust Kernel B Core}:
+    \begin{itemize}
+        \item Use \texttt{nalgebra} for the Leontief inversion and Tikhonov regularization.
+        \item Implement a ``Steady-State Validator'' that ensures the Hawkins-Simon conditions are met for the transition matrix $A$.
+    \end{itemize}
+    \item \textbf{Data Ingestion Layer}: A Rust-based service that fetches EIA and Glassnode data, calculates the Bitcoin transformity ($Tr_{grid}$), and populates the $A$ and $Y$ matrices.
+    \item \textbf{WASM Export}: Compile the Rust core to WASM to allow the ``Alpha Vault'' UI to run Emergy simulations in the browser.
+\end{enumerate}
+
+\section{Conclusion}
+Adapting GSSK for Kernel B is \textbf{feasible but requires architectural shifts}.
+
+\begin{itemize}
+    \item If the goal is \textbf{strict unification} of code: Use the \textbf{Dynamic Steady-State} approach in C99.
+    \item If the goal is \textbf{robustness and production readiness}: \textbf{Rebase to Rust}.
+\end{itemize}
+
+Given the whitepaper's emphasis on a ``Rust execution core'' and the inherent complexity of Leontief matrix regularization, \textbf{we recommend Strategy 2 on a Rust substrate.} This provides the necessary mathematical rigor for fundamental valuation while maintaining architectural consistency with the rest of the ETC pipeline.
+
+\end{document}
