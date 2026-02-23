@@ -1,0 +1,104 @@
+\documentclass[11pt, a4paper]{article}
+
+% Packages
+\usepackage[utf8]{inputenc}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath, amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    urlcolor=cyan,
+    pdftitle={Viability Assessment Report: Adapting GSSK for ETC Kernel A},
+}
+
+\title{Viability Assessment Report: Adapting GSSK for ETC Kernel A}
+\author{EnerSys Research Group}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section{Executive Summary}
+This report assesses the viability of adapting the \textbf{General Systems Simulation Kernel (GSSK)}---a C99/WebAssembly numerical engine---as the foundation for \textbf{Kernel A} of the \textbf{EnerSys Trading Compiler (ETC)}.
+
+Our assessment concludes that while GSSK provides a robust, high-performance substrate for forward ODE integration, significant architectural adaptations are required to meet the ``Scientific Machine Learning'' (SciML) requirements of Kernel A (PINNs, SINDy, and Adjoint Sensitivity). However, given GSSK's clean C99 implementation and ``zero-dependency'' design, it is an \textbf{excellent candidate} for this adaptation, particularly for deployment in low-latency WASM or hardware-accelerated environments.
+
+\section{Requirement Mapping \& Gap Analysis}
+
+\begin{table}[h!]
+\centering
+\caption{Requirement Mapping \& Gap Analysis}
+\label{tab:gap_analysis}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{Feature} & \textbf{ETC Kernel A Requirement} & \textbf{GSSK Current Capability} & \textbf{Gap / Adaptation Effort} \\ \midrule
+\textbf{Language} & C99 (Optimized for x86/ARM) & C99 (WebAssembly target) & \textbf{Minimal.} Highly portable. \\
+\textbf{Solver} & Neural ODEs (Continuous-time) & Euler / RK4 (Fixed $\Delta t$) & \textbf{Moderate.} Adaptive stepping. \\
+\textbf{Parameterization} & Dynamic $k_{friction}(t)$ (PINN) & Static coefficients ($k$) & \textbf{Major.} API for param injection. \\
+\textbf{Eq. Discovery} & Arbitrary SINDy polynomials & Fixed primitives & \textbf{Moderate.} Extend logic types. \\
+\textbf{Differentiability} & Adjoint Sensitivity Solver & Forward Integration Only & \textbf{Major.} Backward ODE pass. \\
+\textbf{Data Ingestion} & L3 Tick Data (Nanosecond) & Step-based simulation & \textbf{Moderate.} Hybrid state logic. \\ \bottomrule
+\end{tabular}
+\end{table}
+
+\section{Deep Dive: Key Adaptation Areas}
+
+\subsection{Scientific Machine Learning (SciML) Integration}
+Kernel A relies on \textbf{Physics-Informed Neural Networks (PINNs)} to estimate hidden variables. We evaluated two integration strategies:
+
+\begin{itemize}
+    \item \textbf{Option A: In-Kernel Neural Inference}: Implementing a lightweight MLP inference engine in C99.
+    \begin{itemize}
+        \item \textit{Viability}: High for execution. Lowers latency by avoiding FFI.
+        \item \textit{Recommendation}: Use this for the ``Forward'' pass in production.
+    \end{itemize}
+    \item \textbf{Option B: External Parameter Pushing (JAX $\to$ GSSK)}: Python/JAX performs inference and pushes $k(t)$ to GSSK via FFI.
+    \begin{itemize}
+        \item \textit{Viability}: High for development/research.
+        \item \textit{Recommendation}: Use this during the ``Alpha Vault'' training phase.
+    \end{itemize}
+\end{itemize}
+
+\textbf{Proposed Adaptation}: Extend GSSK with a \texttt{NEURAL} edge logic type that accepts a pointer to a weight buffer, allowing the forward pass to occur during the ODE step.
+
+\subsection{Adjoint Sensitivity \& Differentiability}
+For Kernel A to participate in the SciML pipeline as a ``Neural ODE'' layer, GSSK must support gradient calculation.
+\begin{itemize}
+    \item \textbf{Adjoint Method}: This is the ``best practice'' for high-dimensional ODE optimization. It requires GSSK to solve the ``Adjoint ODE'' backwards in time.
+    \item \textbf{Viability}: This is a significant mathematical extension but entirely feasible within the current C99 architecture since GSSK already manages state vectors and dQ vectors cleanly.
+\end{itemize}
+
+\subsection{SINDy-Discovered Equations}
+SINDy often discovers equations like $\dot{X} = k_1 X_1^2 + k_2 X_1 X_2$.
+\begin{itemize}
+    \item \textbf{Adaptation}: GSSK's JSON schema should be updated to support a \texttt{POLYNOMIAL} logic type. Instead of a single $k$, the edge would define an array of coefficients and exponents. This avoids the overhead of a full string-based expression parser while maintaining 100\% compatibility with SINDy's output.
+\end{itemize}
+
+\subsection{High-Frequency Tick Handling}
+Tick data is discrete and noisy. Best practice for Kernel A is a \textbf{Hybrid System} approach:
+\begin{enumerate}
+    \item \textbf{Observables} (e.g., L3 Depth): Updated via \textbf{Direct State Correction}. The GSSK state is ``clamped'' to the latest tick value.
+    \item \textbf{Unobservables} (e.g., institutional pressure): Corrected via \textbf{Flux Adjustment}. The difference between model prediction and observations generates a ``corrective flow'' that steers the ODE trajectory without causing numerical discontinuities.
+\end{enumerate}
+
+\section{Architectural Recommendation: The ``GSSK-Runtime''}
+We recommend a split architecture:
+\begin{enumerate}
+    \item \textbf{Research Environment (Python/JAX)}: Uses JAX for NEAT/SINDy and PINN training.
+    \item \textbf{Production Runtime (C99 GSSK)}: A ``hardened'' version of GSSK that:
+    \begin{itemize}
+        \item Supports the \texttt{NEURAL} and \texttt{POLYNOMIAL} primitives.
+        \item Exposes a \textbf{Thread-Safe Hot-Swap API} for updating Digital Twin topologies without dropping ticks.
+        \item Compiles to \textbf{WASM} for web-based monitoring and \textbf{Native C} for HFT execution.
+    \end{itemize}
+\end{enumerate}
+
+\section{Conclusion}
+Adapting GSSK for Kernel A is \textbf{highly viable}. GSSK's primary value is its ``numerical plumbing''---the efficient management of state vectors and integration loops. By extending this plumbing to support dynamic parameters and adjoint sensitivity, GSSK can evolve from a general systems simulator into a specialized ``Trading Compiler'' runtime.
+
+\end{document}
